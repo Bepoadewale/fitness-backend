@@ -170,3 +170,8 @@ class LambdaAdapterTests(unittest.TestCase):
             index.handler({"Records": [{"body": json.dumps(message)}]}, None)
         index.handler({"Records": [{"body": json.dumps(message)}]}, None)
         self.assertEqual(self.data.effects, 1)
+
+    def test_job_rejects_payload_that_would_exceed_sqs_limit(self):
+        response = index.handler(self.http("POST", "/jobs", {"payload": {"text": "x" * 246_000}}), None)
+        self.assertEqual(response["statusCode"], 413)
+        self.assertEqual(self.sqs.messages, [])

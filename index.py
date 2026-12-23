@@ -12,6 +12,7 @@ from typing import Any
 _CLIENTS: dict[str, Any] = {}
 _SCHEMA_READY = False
 _MAX_BODY_BYTES = 256 * 1024
+_MAX_SQS_MESSAGE_BYTES = 240 * 1024
 _ID_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 
 
@@ -199,6 +200,9 @@ def _http(event: dict[str, Any]) -> dict[str, Any]:
             envelope = {"payload": payload, "test_fault": fault}
             encoded = _canonical(envelope)
             digest = hashlib.sha256(encoded.encode()).hexdigest()
+            message = _canonical({"job_id": job_id, "request_sha256": digest, **envelope})
+            if len(message.encode("utf-8")) > _MAX_SQS_MESSAGE_BYTES:
+                return _response(413, {"error": "job message is too large"})
             rows = _execute(
                 "INSERT INTO nova_jobs (job_id,request_sha256,payload,status) VALUES (:id,:digest,CAST(:payload AS jsonb),'queued') "
                 "ON CONFLICT (job_id) DO UPDATE SET updated_at=now() WHERE nova_jobs.request_sha256=EXCLUDED.request_sha256 "
@@ -211,8 +215,7 @@ def _http(event: dict[str, Any]) -> dict[str, Any]:
             if status == "complete":
                 return _response(200, {"id": job_id, "status": status, "result": _json_cell(result)})
             _client("sqs").send_message(
-                QueueUrl=os.environ["QUEUE_URL"],
-                MessageBody=_canonical({"job_id": job_id, "request_sha256": digest, **envelope}),
+                QueueUrl=os.environ["QUEUE_URL"], MessageBody=message,
             )
             return _response(202, {"id": job_id, "status": "queued"})
 
