@@ -16,6 +16,7 @@ Add a pinned, self-contained Lambda application source to `fitness-backend` for 
 - [x] Implement relational record read/write, private S3 object read/write/delete, and SQS-backed asynchronous jobs.
 - [x] Use idempotency keys, durable job results, reclaimable leases, duplicate-delivery handling, and bounded recovery test faults.
 - [x] Add focused standard-library contract tests and a pull-request GitHub Actions workflow. All five contract tests and the entrypoint syntax check passed for latest code head `08e3b222` in GitHub run `51349022335`; no local test suite was run for the active Nova goal.
+- [x] Support the DynamoDB blueprint (`serverless-api-data-async-v1`) as well as Aurora, selected by `DYNAMODB_TABLE_NAME`. Seven DynamoDB contract tests cover health, record idempotency and delete, single processing, key reuse, active and expired leases, post-commit recovery and tampered messages. The DynamoDB path is the first hosted target: it needs no VPC, Aurora or Secrets Manager access, and tears down without snapshots.
 - [ ] Pin the exact source commit in a DavDeploy artifact-build run and verify its immutable artifact receipt before planning.
 - [ ] Preserve the existing Flask app and avoid changes to the main-branch Elastic Beanstalk deployment workflow.
 

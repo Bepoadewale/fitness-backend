@@ -18,14 +18,22 @@ The API Gateway HTTP API uses AWS IAM authorization. Its Lambda handler supports
 | `POST /jobs`, `GET /jobs/{id}` | Enqueue an idempotent asynchronous job and observe its durable result. Enqueue requires `Idempotency-Key`. |
 
 The same handler processes SQS events. It stores a durable lease and result in
-Aurora PostgreSQL, safely ignores completed duplicate deliveries, and allows an
+the blueprint's database, safely ignores completed duplicate deliveries, and allows an
 expired lease to be reclaimed. The test workload can request a one-time failure
 after claim or after commit to exercise retry and partial-outcome reconciliation.
 
 ## Runtime configuration
 
-The blueprint supplies `DATABASE_CLUSTER_ARN`, `DATABASE_SECRET_ARN`,
-`DATABASE_NAME`, `UPLOADS_BUCKET_NAME`, and `QUEUE_URL`. AWS credentials come
+The adapter works with either Nova blueprint and picks its store from the
+variables the blueprint sets:
+
+| Blueprint | Variables | Store |
+| --- | --- | --- |
+| `serverless-api-data-async-v1` | `DYNAMODB_TABLE_NAME` | One DynamoDB table keyed by `id`: records under `record#<id>`, jobs under `job#<id>`. Conditional writes enforce idempotency and leases. |
+| `serverless-api-postgres-async-v1` | `DATABASE_CLUSTER_ARN`, `DATABASE_SECRET_ARN`, `DATABASE_NAME` | Aurora PostgreSQL through the Data API. |
+
+`DYNAMODB_TABLE_NAME` wins when both are present. Both blueprints also supply
+`UPLOADS_BUCKET_NAME` and `QUEUE_URL`. AWS credentials come
 from the Lambda execution role. The adapter has no public database or object
 access path.
 
