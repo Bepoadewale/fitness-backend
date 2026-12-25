@@ -7,6 +7,10 @@ app = Flask(__name__)
 # Dummy in-memory database
 users = {}
 
+@app.route('/healthz', methods=['GET'])
+def healthz():
+    return jsonify({"status": "ok"}), 200
+
 @app.route('/signup', methods=['POST'])
 def signup():
     username = request.json['username']
