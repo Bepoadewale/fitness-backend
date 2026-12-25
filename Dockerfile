@@ -10,4 +10,6 @@ COPY services ./services
 RUN useradd --uid 10001 --no-create-home app
 USER 10001
 EXPOSE 8000
+# DavDeploy probes this path over HTTPS after each deploy.
+LABEL tech.davdeploy.health-path="/healthz"
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-", "app:app"]
