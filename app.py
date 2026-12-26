@@ -1,31 +1,101 @@
+import json
+import os
+
 from flask import Flask, request, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 from services.voice_service import synthesize_speech
 
 app = Flask(__name__)
 
-# Dummy in-memory database
+# Without a database (the plain container blueprint) users live in memory.
 users = {}
+
+
+def database_settings():
+    """Connection settings DavDeploy's container + PostgreSQL blueprint injects, or None."""
+    host = os.environ.get("DATABASE_HOST")
+    if not host:
+        return None
+    secret = json.loads(os.environ["DATABASE_SECRET"])
+    return {
+        "host": host,
+        "port": int(os.environ.get("DATABASE_PORT", "5432")),
+        "dbname": os.environ.get("DATABASE_NAME", "application"),
+        "user": secret.get("username") or os.environ.get("DATABASE_USER"),
+        "password": secret["password"],
+        "sslmode": "require",
+        "connect_timeout": 5,
+    }
+
+
+def connect():
+    import psycopg
+
+    return psycopg.connect(**database_settings(), autocommit=True)
+
+
+_schema_ready = False
+
+
+def _users_table(connection):
+    global _schema_ready
+    if not _schema_ready:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL)"
+        )
+        _schema_ready = True
+
+
+def find_user(username):
+    if database_settings() is None:
+        return users.get(username)
+    with connect() as connection:
+        _users_table(connection)
+        row = connection.execute("SELECT password_hash FROM users WHERE username = %s", (username,)).fetchone()
+        return row[0] if row else None
+
+
+def add_user(username, password_hash):
+    """Store a new user; False if the name is taken."""
+    if database_settings() is None:
+        if username in users:
+            return False
+        users[username] = password_hash
+        return True
+    with connect() as connection:
+        _users_table(connection)
+        row = connection.execute(
+            "INSERT INTO users (username, password_hash) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING username",
+            (username, password_hash),
+        ).fetchone()
+        return row is not None
+
 
 @app.route('/healthz', methods=['GET'])
 def healthz():
-    return jsonify({"status": "ok"}), 200
+    if database_settings() is None:
+        return jsonify({"status": "ok"}), 200
+    try:
+        with connect() as connection:
+            connection.execute("SELECT 1").fetchone()
+    except Exception:
+        return jsonify({"status": "unavailable", "database": "unreachable"}), 503
+    return jsonify({"status": "ok", "database": "ok"}), 200
 
 @app.route('/signup', methods=['POST'])
 def signup():
     username = request.json['username']
     password = request.json['password']
-    if username in users:
+    if not add_user(username, generate_password_hash(password)):
         return jsonify({"message": "User already exists!"}), 400
-    hashed_password = generate_password_hash(password)
-    users[username] = hashed_password
     return jsonify({"message": "User created successfully!"}), 201
 
 @app.route('/login', methods=['POST'])
 def login():
     username = request.json['username']
     password = request.json['password']
-    if username not in users or not check_password_hash(users[username], password):
+    stored = find_user(username)
+    if stored is None or not check_password_hash(stored, password):
         return jsonify({"message": "Invalid credentials!"}), 401
     return jsonify({"message": "Login successful!"}), 200
 
