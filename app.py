@@ -99,6 +99,21 @@ def login():
         return jsonify({"message": "Invalid credentials!"}), 401
     return jsonify({"message": "Login successful!"}), 200
 
+@app.route('/jobs', methods=['POST'])
+def enqueue_job():
+    """Queue background work for the worker DavDeploy's worker blueprint runs beside this app."""
+    queue_url = os.environ.get("QUEUE_URL")
+    if not queue_url:
+        return jsonify({"message": "Background jobs are not configured."}), 503
+    body = request.get_json(silent=True) or {}
+    message = body.get("message")
+    if not isinstance(message, str) or not message or len(message) > 1000:
+        return jsonify({"message": "Send a JSON body with a message of up to 1000 characters."}), 400
+    import boto3
+
+    sent = boto3.client("sqs").send_message(QueueUrl=queue_url, MessageBody=json.dumps({"message": message}))
+    return jsonify({"job_id": sent["MessageId"]}), 202
+
 @app.route('/encourage', methods=['GET'])
 def encourage():
     # Get encouragement message from Polly
