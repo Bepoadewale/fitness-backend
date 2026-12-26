@@ -28,6 +28,17 @@ def database_settings():
     }
 
 
+def cache():
+    """The Redis-compatible cache DavDeploy's cache add-on injects, or None."""
+    host = os.environ.get("REDIS_HOST")
+    if not host:
+        return None
+    import redis
+
+    return redis.Redis(host=host, port=int(os.environ.get("REDIS_PORT", "6379")),
+                       ssl=os.environ.get("REDIS_TLS") == "true", socket_timeout=5, decode_responses=True)
+
+
 def connect():
     import psycopg
 
@@ -73,14 +84,40 @@ def add_user(username, password_hash):
 
 @app.route('/healthz', methods=['GET'])
 def healthz():
-    if database_settings() is None:
-        return jsonify({"status": "ok"}), 200
-    try:
-        with connect() as connection:
-            connection.execute("SELECT 1").fetchone()
-    except Exception:
-        return jsonify({"status": "unavailable", "database": "unreachable"}), 503
-    return jsonify({"status": "ok", "database": "ok"}), 200
+    body = {"status": "ok"}
+    if database_settings() is not None:
+        try:
+            with connect() as connection:
+                connection.execute("SELECT 1").fetchone()
+        except Exception:
+            return jsonify({"status": "unavailable", "database": "unreachable"}), 503
+        body["database"] = "ok"
+    client = cache()
+    if client is not None:
+        try:
+            client.ping()
+        except Exception:
+            return jsonify({"status": "unavailable", "cache": "unreachable"}), 503
+        body["cache"] = "ok"
+    return jsonify(body), 200
+
+
+@app.route('/visits', methods=['POST'])
+def visits():
+    """Count visits in the cache; 503 without one."""
+    client = cache()
+    if client is None:
+        return jsonify({"message": "No cache is configured."}), 503
+    return jsonify({"visits": client.incr("visits")}), 200
+
+
+@app.route('/jobs/processed', methods=['GET'])
+def jobs_processed():
+    """How many jobs the worker has recorded in the cache."""
+    client = cache()
+    if client is None:
+        return jsonify({"message": "No cache is configured."}), 503
+    return jsonify({"processed": int(client.get("jobs:processed") or 0)}), 200
 
 @app.route('/signup', methods=['POST'])
 def signup():

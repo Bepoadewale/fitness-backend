@@ -3,3 +3,4 @@ Werkzeug==3.0.6
 boto3==1.35.77
 gunicorn==23.0.0
 psycopg[binary]==3.2.3
+redis==5.2.1

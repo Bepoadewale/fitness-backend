@@ -21,17 +21,30 @@ def stop(*_args):
     running = False
 
 
-def handle(job):
-    """The work itself; this app only records the job."""
+def cache():
+    """The cache DavDeploy's add-on injects (REDIS_HOST from a parameter), or None."""
+    host = os.environ.get("REDIS_HOST")
+    if not host:
+        return None
+    import redis
+
+    return redis.Redis(host=host, port=int(os.environ.get("REDIS_PORT", "6379")),
+                       ssl=os.environ.get("REDIS_TLS") == "true", socket_timeout=5)
+
+
+def handle(job, counter=None):
+    """The work itself; this app records the job, and counts it in the cache if there is one."""
     log.info("processed job: %s", job.get("message", "")[:200])
+    if counter is not None:
+        counter.incr("jobs:processed")
 
 
-def poll_once(sqs, queue_url):
+def poll_once(sqs, queue_url, counter=None):
     response = sqs.receive_message(QueueUrl=queue_url, MaxNumberOfMessages=10, WaitTimeSeconds=20)
     handled = 0
     for message in response.get("Messages", []):
         try:
-            handle(json.loads(message["Body"]))
+            handle(json.loads(message["Body"]), counter)
         except Exception:
             log.exception("job failed; it will be retried")
             continue
@@ -44,9 +57,10 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     queue_url = os.environ["QUEUE_URL"]
     sqs = boto3.client("sqs")
-    log.info("worker started")
+    counter = cache()
+    log.info("worker started%s", " with a cache" if counter is not None else "")
     while running:
-        poll_once(sqs, queue_url)
+        poll_once(sqs, queue_url, counter)
     log.info("worker stopped")
 
 
