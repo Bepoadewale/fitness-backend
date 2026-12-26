@@ -82,9 +82,13 @@ def add_user(username, password_hash):
         return row is not None
 
 
+# Reported by /healthz so a deploy can confirm which build is serving.
+APP_VERSION = "2"
+
+
 @app.route('/healthz', methods=['GET'])
 def healthz():
-    body = {"status": "ok"}
+    body = {"status": "ok", "version": APP_VERSION}
     if database_settings() is not None:
         try:
             with connect() as connection:

@@ -43,7 +43,7 @@ def test_without_a_cache_the_endpoints_say_so(monkeypatch):
     monkeypatch.delenv("DATABASE_HOST", raising=False)
     client = container_app.app.test_client()
     assert client.post("/visits").status_code == 503
-    assert client.get("/healthz").get_json() == {"status": "ok"}
+    assert client.get("/healthz").get_json() == {"status": "ok", "version": "2"}
 
 
 def test_visits_are_counted_in_the_cache_over_tls(monkeypatch):
@@ -52,7 +52,7 @@ def test_visits_are_counted_in_the_cache_over_tls(monkeypatch):
     assert client.post("/visits").get_json() == {"visits": 1}
     assert client.post("/visits").get_json() == {"visits": 2}
     assert store.kwargs["ssl"] is True and store.kwargs["port"] == 6379
-    assert client.get("/healthz").get_json() == {"status": "ok", "cache": "ok"}
+    assert client.get("/healthz").get_json() == {"status": "ok", "version": "2", "cache": "ok"}
 
 
 def test_health_fails_when_the_cache_is_unreachable(monkeypatch):
