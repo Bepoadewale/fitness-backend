@@ -333,6 +333,37 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+_COACH_SYSTEM = (
+    "You are a concise fitness coach. Give a safe, practical plan of at most five short bullet points "
+    "for the user's goal. Suggest seeing a professional for pain or medical conditions."
+)
+_MAX_GOAL_CHARS = 500
+
+
+def _coach(request: dict[str, Any]) -> dict[str, Any]:
+    """Workout advice from the Amazon Bedrock model DavDeploy granted (BEDROCK_MODEL_ID)."""
+    model = os.getenv("BEDROCK_MODEL_ID", "").strip()
+    if not model:
+        return _response(501, {"error": "model access is not configured for this deployment"})
+    goal = request.get("goal")
+    if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= _MAX_GOAL_CHARS:
+        return _response(400, {"error": f"goal must be 1 to {_MAX_GOAL_CHARS} characters"})
+    result = _client("bedrock-runtime").converse(
+        modelId=model,
+        system=[{"text": _COACH_SYSTEM}],
+        messages=[{"role": "user", "content": [{"text": goal.strip()}]}],
+        inferenceConfig={"maxTokens": 400, "temperature": 0.3},
+    )
+    text = "".join(
+        part.get("text", "") for part in result["output"]["message"]["content"] if isinstance(part, dict)
+    ).strip()
+    usage = result.get("usage") or {}
+    return _response(200, {
+        "model": model, "advice": text,
+        "usage": {key: usage.get(key) for key in ("inputTokens", "outputTokens")},
+    })
+
+
 def _http(event: dict[str, Any]) -> dict[str, Any]:
     context = event.get("requestContext") or {}
     http = context.get("http") or {}
@@ -421,6 +452,9 @@ def _http(event: dict[str, Any]) -> dict[str, Any]:
                 QueueUrl=os.environ["QUEUE_URL"], MessageBody=message,
             )
             return _response(202, {"id": job_id, "status": "queued"})
+
+        if method == "POST" and path == "/coach":
+            return _coach(_body(event))
 
         match = re.fullmatch(r"/jobs/([a-f0-9]{64})", path)
         if match and method == "GET":

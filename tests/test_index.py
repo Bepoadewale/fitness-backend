@@ -175,3 +175,42 @@ class LambdaAdapterTests(unittest.TestCase):
         response = index.handler(self.http("POST", "/jobs", {"payload": {"text": "x" * 246_000}}), None)
         self.assertEqual(response["statusCode"], 413)
         self.assertEqual(self.sqs.messages, [])
+
+class CoachTest(unittest.TestCase):
+    class FakeBedrock:
+        def __init__(self):
+            self.requests = []
+
+        def converse(self, **request):
+            self.requests.append(request)
+            return {"output": {"message": {"content": [{"text": "- Walk 20 minutes daily."}]}},
+                    "usage": {"inputTokens": 40, "outputTokens": 9, "totalTokens": 49}}
+
+    def _call(self, body, model="us.amazon.nova-2-lite-v1:0"):
+        bedrock = self.FakeBedrock()
+        env = {"DYNAMODB_TABLE_NAME": "t", "UPLOADS_BUCKET_NAME": "b", "QUEUE_URL": "q"}
+        if model:
+            env["BEDROCK_MODEL_ID"] = model
+        event = {"rawPath": "/coach", "requestContext": {"http": {"method": "POST"}}, "body": json.dumps(body)}
+        with patch.dict(os.environ, env, clear=True), patch.object(index, "_client", lambda name: bedrock):
+            return index.handler(event, None), bedrock
+
+    def test_coach_asks_the_granted_model(self):
+        response, bedrock = self._call({"goal": "Run a 5k in eight weeks"})
+        self.assertEqual(response["statusCode"], 200)
+        body = json.loads(response["body"])
+        self.assertEqual(body["advice"], "- Walk 20 minutes daily.")
+        self.assertEqual(body["usage"], {"inputTokens": 40, "outputTokens": 9})
+        self.assertEqual(bedrock.requests[0]["modelId"], "us.amazon.nova-2-lite-v1:0")
+        self.assertEqual(bedrock.requests[0]["messages"][0]["content"][0]["text"], "Run a 5k in eight weeks")
+
+    def test_coach_without_model_access_says_so(self):
+        response, bedrock = self._call({"goal": "Get stronger"}, model=None)
+        self.assertEqual(response["statusCode"], 501)
+        self.assertEqual(bedrock.requests, [])
+
+    def test_coach_rejects_an_empty_or_long_goal(self):
+        for goal in ("", " ", "x" * 501, 5):
+            response, _ = self._call({"goal": goal})
+            self.assertEqual(response["statusCode"], 400)
+
