@@ -16,3 +16,6 @@ LABEL tech.davdeploy.health-path="/healthz"
 # the app needs background jobs.
 LABEL tech.davdeploy.worker-command='["python","worker.py"]'
 CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-", "app:app"]
+
+# Fixture: a build step that fails, to check DavDeploy explains a failed packaging run.
+RUN echo "this fixture build fails on purpose" && exit 3
