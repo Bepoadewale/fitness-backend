@@ -172,3 +172,30 @@ class DynamoAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BothDatabasesTests(unittest.TestCase):
+    """PostgreSQL and a DynamoDB table (serverless-api-postgres-async-v1 with a table): /items is the table."""
+
+    http = staticmethod(DynamoAdapterTests.http)
+    payload = staticmethod(DynamoAdapterTests.payload)
+    tearDown = DynamoAdapterTests.tearDown
+
+    def setUp(self):
+        DynamoAdapterTests.setUp(self)
+        os.environ.update(DATABASE_CLUSTER_ARN="arn:aws:rds:eu-west-1:123456789012:cluster:app-database",
+                          DATABASE_SECRET_ARN="arn:aws:secretsmanager:eu-west-1:123456789012:secret:db",
+                          DATABASE_NAME="application")
+
+    def test_items_roundtrip_in_the_table(self):
+        created = index.handler(self.http("POST", "/items", {"sku": "a-1"}), None)
+        self.assertEqual(created["statusCode"], 201)
+        item_id = self.payload(created)["id"]
+        self.assertIn(f"record#{item_id}", self.db.items)
+        read = index.handler(self.http("GET", f"/items/{item_id}"), None)
+        self.assertEqual(self.payload(read)["record"], {"sku": "a-1"})
+        self.assertEqual(index.handler(self.http("DELETE", f"/items/{item_id}"), None)["statusCode"], 204)
+        self.assertEqual(index.handler(self.http("GET", f"/items/{item_id}"), None)["statusCode"], 404)
+
+    def test_records_use_postgres_when_both_are_configured(self):
+        self.assertIsInstance(index._store(), index._AuroraStore)

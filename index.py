@@ -296,8 +296,16 @@ class _DynamoStore:
 
 
 def _store() -> _AuroraStore | _DynamoStore:
+    # With both databases, records and jobs live in PostgreSQL; the table serves /items.
+    if os.getenv("DATABASE_CLUSTER_ARN", "").strip():
+        return _AuroraStore()
+    return _DynamoStore(os.environ["DYNAMODB_TABLE_NAME"].strip())
+
+
+def _items_store() -> _DynamoStore | None:
+    """The DynamoDB table beside PostgreSQL, when the deployment has both."""
     table = os.getenv("DYNAMODB_TABLE_NAME", "").strip()
-    return _DynamoStore(table) if table else _AuroraStore()
+    return _DynamoStore(table) if table and os.getenv("DATABASE_CLUSTER_ARN", "").strip() else None
 
 
 def _response(status: int, payload: Any = None) -> dict[str, Any]:
@@ -364,6 +372,26 @@ def _coach(request: dict[str, Any]) -> dict[str, Any]:
     })
 
 
+def _collection(event: dict[str, Any], method: str, path: str, store: Any) -> dict[str, Any]:
+    """The record routes, against one store."""
+    if method == "POST" and path == "/records":
+        payload = _body(event)
+        key = _key_id(_header(event, "Idempotency-Key"))
+        encoded = _canonical(payload)
+        record = store.put_record(key, encoded, hashlib.sha256(encoded.encode()).hexdigest())
+        if record is None:
+            return _response(409, {"error": "idempotency key was already used with different record data"})
+        return _response(201, {"id": key, "record": record})
+    match = re.fullmatch(r"/records/([a-f0-9]{64})", path)
+    if match and method == "GET":
+        found, record = store.get_record(match[1])
+        return _response(200, {"id": match[1], "record": record}) if found else _response(404, {"error": "record not found"})
+    if match and method == "DELETE":
+        store.delete_record(match[1])
+        return _response(204)
+    return _response(404, {"error": "not found"})
+
+
 def _http(event: dict[str, Any]) -> dict[str, Any]:
     context = event.get("requestContext") or {}
     http = context.get("http") or {}
@@ -374,6 +402,10 @@ def _http(event: dict[str, Any]) -> dict[str, Any]:
         if method == "GET" and path == "/health":
             store.health()
             return _response(200, {"status": "ok"})
+
+        items = _items_store()
+        if items is not None and (path == "/items" or path.startswith("/items/")):
+            return _collection(event, method, path.replace("/items", "/records", 1), items)
 
         if method == "POST" and path == "/records":
             payload = _body(event)
