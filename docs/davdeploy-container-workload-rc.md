@@ -15,6 +15,11 @@ completion and recovery behavior.
 - `worker.py` currently logs and acknowledges messages, then increments a
   cache counter. It has no durable idempotency, result record, or lease
   recovery contract.
+- PR #2 now implements the durable job and private-upload contract on
+  `codex/fitness-container-composed-workload` at `267f3a40b192ff8800a191cc3c1c636c9df6dc16`.
+- The hosted `contract` job passed at
+  [run 52790443650](https://github.com/Bepoadewale/fitness-backend/actions/runs/52790443650),
+  including the contract tests, container image build and `/healthz` smoke check.
 - The separate Lambda adapter is not the selected workload path.
 - No hosted AWS workload has run.
 
@@ -28,6 +33,6 @@ No AWS keys or public object access belong in the app.
 
 ## Validation boundary
 
-This is a planning record. It does not claim that the features or hosted
-acceptance are implemented. Use the required GitHub CI for this goal; do not
-run local test suites.
+The app implementation and hosted CI gate are complete in PR #2. This does
+not establish a hosted AWS workload, customer plan, apply, authenticated
+operations, recovery, or teardown. Do not run local test suites for this goal.

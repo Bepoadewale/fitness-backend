@@ -41,10 +41,12 @@ asynchronous jobs with durable idempotency and recovery.
 
 ## Validation and evidence
 
-- Draft PR implementation is in progress. Local test suites are intentionally
-  not run for the active Nova goal. Required final-head evidence will be the
-  GitHub Actions run for
-  `.github/workflows/nova-adapter.yml`.
+- PR #2 head `267f3a40b192ff8800a191cc3c1c636c9df6dc16` passed its final
+  hosted `contract` job, including tests, Docker build and `/healthz` smoke
+  check: [run 52790443650](https://github.com/Bepoadewale/fitness-backend/actions/runs/52790443650).
+- Local test suites are intentionally not run for the active Nova goal.
+- AWS-hosted workload validation remains pending on DavDeploy PR #968 and the
+  later protected customer run.
 - No AWS credential, account secret or user data may be committed.
 
 ## Boundaries and follow-up
