@@ -40,3 +40,26 @@ access path.
 These routes and operations are an executable test workload contract; they do
 not claim measured recovery objectives or prove a restore. Those require
 separate hosted observations.
+
+## Selected container candidate
+
+PR #1 also adds a separate container entry point for the existing Flask app.
+DavDeploy builds it from the pinned commit and runs the image by digest through
+the supported ECS container blueprint. It listens on port 8000; `/healthz` is
+a process-only liveness check, while `/readyz` checks PostgreSQL and Valkey on
+demand. Keeping the liveness check independent of those services lets an idle
+Aurora Serverless database pause.
+
+The image supports DavDeploy's injected PostgreSQL settings, optional Valkey
+settings, and the queue URL plus worker command when the worker option is
+selected. `/encourage` returns bounded Polly audio as an HTTP response instead
+of writing a file into the container. The exact Polly task-role permission is
+being added in DavDeploy PR #964; this route is not usable in a hosted workload
+until that permission is merged and included in the reviewed plan.
+
+The Flask login currently verifies credentials but does not issue a session or
+token, so it does not protect the other routes. Treat this container candidate
+as unverified for public customer use until the routes that change state or
+invoke billable AWS APIs have an authenticated boundary and a bounded usage
+policy. The hosted CI build and smoke check confirm packaging and liveness only;
+they do not prove authentication, Polly access, AWS deployment, or teardown.
