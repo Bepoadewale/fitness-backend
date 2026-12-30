@@ -68,6 +68,11 @@ hosted recovery-test hook and must be disabled after that test. The job API
 returns the authenticated owner's durable status and result. PostgreSQL, SQS,
 S3, Cognito and Valkey are all required for the complete acceptance workload.
 
+The web task receives the RDS-managed database secret through its ECS execution
+role. The worker receives only the secret ARN through its scoped SSM parameter,
+then retrieves the current password from Secrets Manager with its task role.
+The database password is never stored in SSM or copied into the worker image.
+
 The cache bounds sign-up to 3 per email and 20 total per day, confirmation to 5
 per email per hour and 50 total per day, and sign-in to 10 per email per minute
 and 500 total per day. Polly is limited to 5 per user per minute and 100 calls

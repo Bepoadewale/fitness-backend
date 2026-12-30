@@ -22,9 +22,19 @@ _LEASE_SECONDS = 45
 
 
 def _database_settings() -> dict[str, Any]:
+    raw_secret = os.environ.get("DATABASE_SECRET")
+    if not raw_secret and os.environ.get("DATABASE_SECRET_ARN"):
+        import boto3
+
+        try:
+            region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+            client = boto3.client("secretsmanager", region_name=region) if region else boto3.client("secretsmanager")
+            raw_secret = client.get_secret_value(SecretId=os.environ["DATABASE_SECRET_ARN"]).get("SecretString")
+        except Exception:
+            raise WorkloadStoreUnavailable("database configuration is unavailable") from None
     try:
-        secret = json.loads(os.environ["DATABASE_SECRET"])
-    except (KeyError, json.JSONDecodeError, TypeError):
+        secret = json.loads(raw_secret or "")
+    except (json.JSONDecodeError, TypeError):
         raise WorkloadStoreUnavailable("database configuration is unavailable") from None
     if not isinstance(secret, dict) or not secret.get("password"):
         raise WorkloadStoreUnavailable("database configuration is unavailable")

@@ -5,8 +5,11 @@ import sys
 import types
 import uuid
 
+import pytest
+
 sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda *a, **k: None))
 import container_app  # noqa: E402
+from services import container_workload_store
 
 
 def _auth(monkeypatch):
@@ -18,6 +21,44 @@ def _auth(monkeypatch):
 def _database(monkeypatch):
     monkeypatch.setenv("DATABASE_HOST", "db.internal")
     monkeypatch.setenv("DATABASE_SECRET", json.dumps({"username": "app", "password": "test"}))
+
+
+def test_worker_database_settings_can_resolve_the_secret_arn_from_secrets_manager(monkeypatch):
+    requests = []
+
+    class SecretsManager:
+        def get_secret_value(self, **kwargs):
+            requests.append(kwargs)
+            return {"SecretString": json.dumps({"username": "app", "password": "test"})}
+
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(
+        client=lambda service, **kwargs: SecretsManager() if service == "secretsmanager" else None
+    ))
+    monkeypatch.delenv("DATABASE_SECRET", raising=False)
+    monkeypatch.setenv("DATABASE_SECRET_ARN", "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds")
+    monkeypatch.setenv("DATABASE_HOST", "db.internal")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    settings = container_workload_store._database_settings()
+
+    assert settings["host"] == "db.internal" and settings["password"] == "test"
+    assert requests == [{"SecretId": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds"}]
+
+
+def test_worker_database_settings_fail_closed_when_secret_arn_lookup_fails(monkeypatch):
+    class SecretsManager:
+        def get_secret_value(self, **_kwargs):
+            raise RuntimeError("AccessDenied")
+
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(
+        client=lambda *_args, **_kwargs: SecretsManager()
+    ))
+    monkeypatch.delenv("DATABASE_SECRET", raising=False)
+    monkeypatch.setenv("DATABASE_SECRET_ARN", "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds")
+    monkeypatch.setenv("DATABASE_HOST", "db.internal")
+
+    with pytest.raises(container_workload_store.WorkloadStoreUnavailable):
+        container_workload_store._database_settings()
 
 
 def test_private_upload_routes_are_authenticated_idempotent_and_user_scoped(monkeypatch):
