@@ -38,7 +38,13 @@ def _with_cache(monkeypatch, store=None):
     return shared
 
 
+def _authenticated(monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
+    monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+
+
 def test_without_a_cache_the_endpoints_say_so(monkeypatch):
+    _authenticated(monkeypatch)
     monkeypatch.delenv("REDIS_HOST", raising=False)
     monkeypatch.delenv("DATABASE_HOST", raising=False)
     client = container_app.app.test_client()
@@ -47,6 +53,7 @@ def test_without_a_cache_the_endpoints_say_so(monkeypatch):
 
 
 def test_visits_are_counted_in_the_cache_over_tls(monkeypatch):
+    _authenticated(monkeypatch)
     store = _with_cache(monkeypatch)
     client = container_app.app.test_client()
     assert client.post("/visits").get_json() == {"visits": 1}
@@ -70,6 +77,7 @@ def test_liveness_does_not_ping_the_cache(monkeypatch):
 
 
 def test_the_worker_counts_processed_jobs_in_the_cache(monkeypatch):
+    _authenticated(monkeypatch)
     store = _with_cache(monkeypatch)
 
     class Sqs:

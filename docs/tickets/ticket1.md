@@ -22,7 +22,8 @@ remains available as a separate workload contract.
 - [x] Add focused standard-library contract tests and a pull-request GitHub Actions workflow. All five contract tests and the entrypoint syntax check passed for latest code head `08e3b222` in GitHub run `51349022335`; no local test suite was run for the active Nova goal.
 - [x] Support the DynamoDB blueprint (`serverless-api-data-async-v1`) as well as Aurora, selected by `DYNAMODB_TABLE_NAME`. Seven DynamoDB contract tests cover health, record idempotency and delete, single processing, key reuse, active and expired leases, post-commit recovery and tampered messages. The DynamoDB path is the first hosted target: it needs no VPC, Aurora or Secrets Manager access, and tears down without snapshots.
 - [x] Add CI coverage for container-relevant changes: install test dependencies, run the adapter and container contracts, build the image, and smoke-check `/healthz`.
-- [ ] Complete the authenticated boundary and bounded usage policy before exposing state-changing or billable routes publicly.
+- [x] Use Cognito access tokens for protected container routes and enforce Polly limits in Valkey (five per user per minute and 100 total per UTC day); fail closed without identity or cache.
+- [ ] Add abuse controls for public sign-up and confirmation before a broad public launch.
 - [ ] Merge DavDeploy's allowlisted Polly runtime capability before claiming `/encourage` works in a hosted container.
 - [ ] Build the pinned container artifact, review its saved plan and price, then run the approved hosted workload and verify health and teardown.
 - [ ] Pin the exact source commit in a DavDeploy artifact-build run and verify its immutable artifact receipt before planning.
@@ -33,6 +34,6 @@ remains available as a separate workload contract.
 - Workload contract: `docs/nova-workload.md`.
 - Initial GitHub adapter run: [51348000240](https://github.com/Bepoadewale/fitness-backend/actions/runs/51348000240), commit `4e65bed0`; four tests passed.
 - Latest historical Lambda adapter run: [51349022335](https://github.com/Bepoadewale/fitness-backend/actions/runs/51349022335), commit `08e3b222`; syntax check and all five tests passed, including SQS message-size enforcement, object/record idempotency, lease recovery, and post-commit duplicate reconciliation.
-- Container CI passed at commit `89d2fb8`: 31 adapter/container tests, container image build, and `/healthz` smoke check. The passing run does not certify AWS permissions or a hosted deployment.
+- Container CI passed at commit `86d921b`: 31 adapter/container tests, container image build, and `/healthz` smoke check. Later changes isolate `container_app.py` from the Elastic Beanstalk entrypoint and add Cognito protection and Polly limits; hosted CI must pass again before this candidate is reviewable.
 - No hosted container artifact build, AWS mutation, approved customer plan, apply, or lifecycle operation has occurred.
 - Actual RPO/RTO, runtime behavior, and customer lifecycle remain unverified until hosted evidence exists.

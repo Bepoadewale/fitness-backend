@@ -8,6 +8,11 @@ import container_app  # noqa: E402
 import worker  # noqa: E402
 
 
+def _authenticated(monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
+    monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+
+
 class FakeSqs:
     def __init__(self, messages=()):
         self.sent, self.deleted, self.messages = [], [], list(messages)
@@ -25,12 +30,14 @@ class FakeSqs:
 
 
 def test_jobs_need_a_queue(monkeypatch):
+    _authenticated(monkeypatch)
     monkeypatch.delenv("QUEUE_URL", raising=False)
     response = container_app.app.test_client().post("/jobs", json={"message": "hi"})
     assert response.status_code == 503
 
 
 def test_a_job_is_queued(monkeypatch):
+    _authenticated(monkeypatch)
     sqs = FakeSqs()
     monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/1/jobs")
     monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs))

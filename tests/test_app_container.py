@@ -39,6 +39,7 @@ class FakeConnection:
 @pytest.fixture
 def client(monkeypatch):
     container_app.users.clear()
+    monkeypatch.setenv("FITNESS_ALLOW_LOCAL_AUTH", "true")
     return container_app.app.test_client()
 
 
@@ -81,8 +82,13 @@ def test_liveness_does_not_open_a_database_connection(client, monkeypatch):
 
 
 def test_encouragement_returns_audio_without_writing_to_the_container(monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
+    monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+    monkeypatch.setattr(container_app, "_polly_budget", lambda _user: 1)
     monkeypatch.setattr(container_app, "synthesize_speech", lambda _text: b"mp3-bytes")
-    response = container_app.app.test_client().post("/encourage", json={"message": "Keep going!"})
+    response = container_app.app.test_client().post(
+        "/encourage", json={"message": "Keep going!"}, headers={"Authorization": "Bearer test-token"}
+    )
     assert response.status_code == 200
     assert response.mimetype == "audio/mpeg"
     assert response.data == b"mp3-bytes"
@@ -90,6 +96,8 @@ def test_encouragement_returns_audio_without_writing_to_the_container(monkeypatc
 
 
 def test_encouragement_rejects_bad_requests_without_calling_polly(client, monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
+    monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
     called = False
 
     def unexpected(_text):
@@ -102,6 +110,33 @@ def test_encouragement_rejects_bad_requests_without_calling_polly(client, monkey
     assert client.post("/encourage", json={"message": " "}).status_code == 400
     assert client.post("/encourage", json={"message": "x" * 201}).status_code == 400
     assert not called
+
+
+def test_billable_routes_fail_closed_without_sign_in(monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: None)
+    called = False
+
+    def unexpected(_text):
+        nonlocal called
+        called = True
+        return b""
+
+    monkeypatch.setattr(container_app, "synthesize_speech", unexpected)
+    response = container_app.app.test_client().post("/encourage", json={"message": "Hello"})
+    assert response.status_code == 503
+    assert not called
+
+
+def test_speech_usage_limits_fail_closed_without_cache_and_return_limit_status(monkeypatch):
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
+    monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+    monkeypatch.setattr(container_app, "_polly_budget", lambda _user: None)
+    response = container_app.app.test_client().post("/encourage", json={}, headers={"Authorization": "Bearer token"})
+    assert response.status_code == 503
+
+    monkeypatch.setattr(container_app, "_polly_budget", lambda _user: -1)
+    response = container_app.app.test_client().post("/encourage", json={}, headers={"Authorization": "Bearer token"})
+    assert response.status_code == 429
 
 
 def test_settings_read_the_password_from_the_injected_secret(monkeypatch):

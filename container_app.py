@@ -1,9 +1,12 @@
 import json
 import os
+from datetime import datetime, timezone
+from functools import wraps
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
 from services.aws_client import client as aws_client
+from services.cognito_auth import authenticated_subject, settings as cognito_settings
 from services.container_voice_service import synthesize_speech
 
 app = Flask(__name__)
@@ -86,6 +89,54 @@ def add_user(username, password_hash):
 
 # Reported by /healthz so a deploy can confirm which build is serving.
 APP_VERSION = "2"
+_POLLY_LIMIT_SCRIPT = """
+local user_count = redis.call('INCR', KEYS[1])
+if user_count == 1 then redis.call('EXPIRE', KEYS[1], 120) end
+if user_count > tonumber(ARGV[1]) then
+  redis.call('DECR', KEYS[1])
+  return 0
+end
+local total_count = redis.call('INCR', KEYS[2])
+if total_count == 1 then redis.call('EXPIRE', KEYS[2], 172800) end
+if total_count > tonumber(ARGV[2]) then
+  redis.call('DECR', KEYS[1])
+  redis.call('DECR', KEYS[2])
+  return -1
+end
+return 1
+"""
+
+
+def _current_user(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if cognito_settings() is None:
+            return jsonify({"message": "Sign-in is not configured for this workload."}), 503
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        subject = authenticated_subject(token if scheme.lower() == "bearer" else None)
+        if subject is None:
+            return jsonify({"message": "A valid sign-in token is required."}), 401
+        g.user_subject = subject
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def _cognito_error_code(error):
+    response = getattr(error, "response", None)
+    detail = response.get("Error") if isinstance(response, dict) else None
+    code = detail.get("Code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _polly_budget(user_subject):
+    """Five requests per user per minute and at most 100 requests for the whole app per UTC day."""
+    client = cache()
+    if client is None:
+        return None
+    now = int(datetime.now(timezone.utc).timestamp())
+    user_key = f"fitness:polly:user:{user_subject}:{now // 60}"
+    daily_key = f"fitness:polly:global:{now // 86400}"
+    return int(client.eval(_POLLY_LIMIT_SCRIPT, 2, user_key, daily_key, 5, 100))
 
 
 @app.route('/healthz', methods=['GET'])
@@ -117,6 +168,7 @@ def readyz():
 
 
 @app.route('/visits', methods=['POST'])
+@_current_user
 def visits():
     """Count visits in the cache; 503 without one."""
     client = cache()
@@ -126,6 +178,7 @@ def visits():
 
 
 @app.route('/jobs/processed', methods=['GET'])
+@_current_user
 def jobs_processed():
     """How many jobs the worker has recorded in the cache."""
     client = cache()
@@ -145,9 +198,49 @@ def signup():
     if not isinstance(password, str) or not 1 <= len(password) <= 128:
         return jsonify({"message": "Password must be 1 to 128 characters."}), 400
     username = username.strip()
+    cognito = cognito_settings()
+    if cognito is not None:
+        if "@" not in username or len(password) < 8:
+            return jsonify({"message": "Use a valid email address and a password of at least 8 characters."}), 400
+        try:
+            aws_client("cognito-idp").sign_up(
+                ClientId=cognito[1], Username=username, Password=password,
+                UserAttributes=[{"Name": "email", "Value": username}],
+            )
+        except Exception as error:
+            code = _cognito_error_code(error)
+            if code == "InvalidPasswordException":
+                return jsonify({"message": "Password does not meet the sign-in policy."}), 400
+            if code != "UsernameExistsException":
+                return jsonify({"message": "Sign-up is temporarily unavailable."}), 503
+            # Keep duplicate-user responses indistinguishable from successful sign-up.
+        return jsonify({"message": "If sign-up succeeded, check your email for a confirmation code."}), 202
+    if os.environ.get("FITNESS_ALLOW_LOCAL_AUTH") != "true":
+        return jsonify({"message": "Sign-in is not configured for this workload."}), 503
     if not add_user(username, generate_password_hash(password)):
         return jsonify({"message": "User already exists!"}), 400
     return jsonify({"message": "User created successfully!"}), 201
+
+
+@app.route('/confirm-signup', methods=['POST'])
+def confirm_signup():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"message": "Send a JSON object with email and confirmation code."}), 400
+    username, code = body.get("username"), body.get("code")
+    cognito = cognito_settings()
+    if cognito is None:
+        return jsonify({"message": "Sign-in is not configured for this workload."}), 503
+    if not isinstance(username, str) or not isinstance(code, str) or not (1 <= len(code) <= 16):
+        return jsonify({"message": "Email and confirmation code are required."}), 400
+    try:
+        aws_client("cognito-idp").confirm_sign_up(ClientId=cognito[1], Username=username.strip(),
+                                                   ConfirmationCode=code)
+    except Exception as error:
+        if _cognito_error_code(error) in {"CodeMismatchException", "ExpiredCodeException", "UserNotFoundException"}:
+            return jsonify({"message": "Unable to confirm sign-up; check the email and code."}), 400
+        return jsonify({"message": "Sign-up confirmation is temporarily unavailable."}), 503
+    return jsonify({"message": "Sign-up confirmed."}), 200
 
 @app.route('/login', methods=['POST'])
 def login():
@@ -161,12 +254,33 @@ def login():
     username = username.strip()
     if not 1 <= len(username) <= 64 or not 1 <= len(password) <= 128:
         return jsonify({"message": "Username or password is invalid."}), 400
+    cognito = cognito_settings()
+    if cognito is not None:
+        try:
+            result = aws_client("cognito-idp").initiate_auth(
+                ClientId=cognito[1], AuthFlow="USER_PASSWORD_AUTH",
+                AuthParameters={"USERNAME": username, "PASSWORD": password},
+            )
+        except Exception as error:
+            code = _cognito_error_code(error)
+            if code in {"NotAuthorizedException", "UserNotFoundException", "UserNotConfirmedException"}:
+                return jsonify({"message": "Invalid credentials or unconfirmed sign-up."}), 401
+            return jsonify({"message": "Sign-in is temporarily unavailable."}), 503
+        tokens = result.get("AuthenticationResult", {})
+        access_token = tokens.get("AccessToken")
+        if not isinstance(access_token, str):
+            return jsonify({"message": "Complete the additional sign-in challenge."}), 401
+        return jsonify({"access_token": access_token, "token_type": "Bearer",
+                        "expires_in": tokens.get("ExpiresIn", 3600)}), 200
+    if os.environ.get("FITNESS_ALLOW_LOCAL_AUTH") != "true":
+        return jsonify({"message": "Sign-in is not configured for this workload."}), 503
     stored = find_user(username)
     if stored is None or not check_password_hash(stored, password):
         return jsonify({"message": "Invalid credentials!"}), 401
     return jsonify({"message": "Login successful!"}), 200
 
 @app.route('/jobs', methods=['POST'])
+@_current_user
 def enqueue_job():
     """Queue background work for the worker DavDeploy's worker blueprint runs beside this app."""
     queue_url = os.environ.get("QUEUE_URL")
@@ -180,6 +294,7 @@ def enqueue_job():
     return jsonify({"job_id": sent["MessageId"]}), 202
 
 @app.route('/encourage', methods=['POST'])
+@_current_user
 def encourage():
     """Return Polly audio to the caller without writing into the container image."""
     body = request.get_json(silent=True)
@@ -188,6 +303,16 @@ def encourage():
     message = body.get("message", "Great job! Keep it up!")
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 200:
         return jsonify({"message": "Message must be 1 to 200 characters."}), 400
+    try:
+        allowance = _polly_budget(g.user_subject)
+    except Exception:
+        allowance = None
+    if allowance is None:
+        return jsonify({"message": "Spoken encouragement needs the configured usage-control cache."}), 503
+    if allowance == 0:
+        return jsonify({"message": "This account has reached its short-term speech limit."}), 429
+    if allowance < 0:
+        return jsonify({"message": "The app has reached its daily speech limit."}), 429
     audio = synthesize_speech(message.strip())
     return Response(
         audio,

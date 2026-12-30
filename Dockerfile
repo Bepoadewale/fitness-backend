@@ -12,6 +12,7 @@ USER 10001
 EXPOSE 8000
 # DavDeploy probes this path over HTTPS after each deploy.
 LABEL tech.davdeploy.health-path="/healthz"
+LABEL tech.davdeploy.runtime-capabilities='["polly-synthesize-speech"]'
 # DavDeploy's worker blueprint runs this command beside the web service when
 # the app needs background jobs.
 LABEL tech.davdeploy.worker-command='["python","worker.py"]'

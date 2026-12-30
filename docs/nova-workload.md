@@ -56,11 +56,13 @@ settings, and the queue URL plus worker command when the worker option is
 selected. `/encourage` returns bounded Polly audio as an HTTP response instead
 of writing a file into the container. The exact Polly task-role permission is
 being added in DavDeploy PR #964; this route is not usable in a hosted workload
-until that permission is merged and included in the reviewed plan.
+until that permission is merged and included in the reviewed plan. It also
+requires the identity and Valkey add-ons: Cognito issues access tokens for
+`/signup`, `/confirm-signup`, and `/login`, protected routes verify the token,
+and the cache enforces at most five requests per user per minute and 100 Polly
+requests across the app per UTC day. The speech route fails closed if its cache
+is unavailable or its limits are reached.
 
-The Flask login currently verifies credentials but does not issue a session or
-token, so it does not protect the other routes. Treat this container candidate
-as unverified for public customer use until the routes that change state or
-invoke billable AWS APIs have an authenticated boundary and a bounded usage
-policy. The hosted CI build and smoke check confirm packaging and liveness only;
-they do not prove authentication, Polly access, AWS deployment, or teardown.
+Public sign-up and confirmation still need abuse controls before a broad public
+launch. The hosted CI build and smoke check confirm packaging and liveness only;
+they do not prove Cognito or Polly access, AWS deployment, or teardown.
