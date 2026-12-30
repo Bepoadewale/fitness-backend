@@ -59,10 +59,10 @@ being added in DavDeploy PR #964; this route is not usable in a hosted workload
 until that permission is merged and included in the reviewed plan. It also
 requires the identity and Valkey add-ons: Cognito issues access tokens for
 `/signup`, `/confirm-signup`, and `/login`, protected routes verify the token,
-and the cache enforces at most five requests per user per minute and 100 Polly
-requests across the app per UTC day. The speech route fails closed if its cache
-is unavailable or its limits are reached.
-
-Public sign-up and confirmation still need abuse controls before a broad public
-launch. The hosted CI build and smoke check confirm packaging and liveness only;
-they do not prove Cognito or Polly access, AWS deployment, or teardown.
+and the cache bounds sign-up to 3 per email and 20 total per day, confirmation
+to 5 per email per hour and 50 total per day, and sign-in to 10 per email per
+minute and 500 total per day. Protected app routes also have per-user/app caps;
+Polly is limited to 5 per user per minute and 100 calls across the app per UTC
+day. These routes fail closed if the cache is unavailable or a limit is reached.
+The hosted CI build and smoke check confirm packaging and liveness only; they do
+not prove Cognito or Polly access, AWS deployment, or teardown.

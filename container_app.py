@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 from datetime import datetime, timezone
 from functools import wraps
@@ -89,15 +90,15 @@ def add_user(username, password_hash):
 
 # Reported by /healthz so a deploy can confirm which build is serving.
 APP_VERSION = "2"
-_POLLY_LIMIT_SCRIPT = """
+_USAGE_LIMIT_SCRIPT = """
 local user_count = redis.call('INCR', KEYS[1])
-if user_count == 1 then redis.call('EXPIRE', KEYS[1], 120) end
+if user_count == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end
 if user_count > tonumber(ARGV[1]) then
   redis.call('DECR', KEYS[1])
   return 0
 end
 local total_count = redis.call('INCR', KEYS[2])
-if total_count == 1 then redis.call('EXPIRE', KEYS[2], 172800) end
+if total_count == 1 then redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4])) end
 if total_count > tonumber(ARGV[2]) then
   redis.call('DECR', KEYS[1])
   redis.call('DECR', KEYS[2])
@@ -128,15 +129,40 @@ def _cognito_error_code(error):
     return code if isinstance(code, str) else None
 
 
-def _polly_budget(user_subject):
-    """Five requests per user per minute and at most 100 requests for the whole app per UTC day."""
+def _usage_budget(action, identity, per_window_limit, total_window_limit, per_window_seconds, total_window_seconds):
+    """Atomically enforce per-identity and app-wide limits in the shared cache."""
     client = cache()
     if client is None:
         return None
     now = int(datetime.now(timezone.utc).timestamp())
-    user_key = f"fitness:polly:user:{user_subject}:{now // 60}"
-    daily_key = f"fitness:polly:global:{now // 86400}"
-    return int(client.eval(_POLLY_LIMIT_SCRIPT, 2, user_key, daily_key, 5, 100))
+    identity_digest = hashlib.sha256(identity.encode()).hexdigest()
+    identity_key = f"fitness:limits:{action}:identity:{identity_digest}:{now // per_window_seconds}"
+    total_key = f"fitness:limits:{action}:total:{now // total_window_seconds}"
+    return int(client.eval(
+        _USAGE_LIMIT_SCRIPT, 2, identity_key, total_key, per_window_limit, total_window_limit,
+        per_window_seconds + 60, total_window_seconds + 60,
+    ))
+
+
+def _polly_budget(user_subject):
+    """Five requests per user per minute and at most 100 requests for the whole app per UTC day."""
+    return _usage_budget("polly", user_subject, 5, 100, 60, 86400)
+
+
+def _usage_limit_response(allowance, action):
+    if allowance is None:
+        return jsonify({"message": f"{action} needs the configured usage-control cache."}), 503
+    if allowance <= 0:
+        return jsonify({"message": f"The {action} usage limit has been reached."}), 429
+    return None
+
+
+def _auth_budget_response(action, identity, per_limit, total_limit, per_window, total_window, display_action):
+    try:
+        allowance = _usage_budget(action, identity, per_limit, total_limit, per_window, total_window)
+    except Exception:
+        allowance = None
+    return _usage_limit_response(allowance, display_action)
 
 
 @app.route('/healthz', methods=['GET'])
@@ -171,6 +197,9 @@ def readyz():
 @_current_user
 def visits():
     """Count visits in the cache; 503 without one."""
+    limited = _auth_budget_response("visits", g.user_subject, 100, 1000, 60, 86400, "Visit")
+    if limited is not None:
+        return limited
     client = cache()
     if client is None:
         return jsonify({"message": "No cache is configured."}), 503
@@ -202,6 +231,9 @@ def signup():
     if cognito is not None:
         if "@" not in username or len(password) < 8:
             return jsonify({"message": "Use a valid email address and a password of at least 8 characters."}), 400
+        limited = _auth_budget_response("signup", username.lower(), 3, 20, 86400, 86400, "Sign-up")
+        if limited is not None:
+            return limited
         try:
             aws_client("cognito-idp").sign_up(
                 ClientId=cognito[1], Username=username, Password=password,
@@ -233,6 +265,10 @@ def confirm_signup():
         return jsonify({"message": "Sign-in is not configured for this workload."}), 503
     if not isinstance(username, str) or not isinstance(code, str) or not (1 <= len(code) <= 16):
         return jsonify({"message": "Email and confirmation code are required."}), 400
+    limited = _auth_budget_response("confirm", username.strip().lower(), 5, 50, 3600, 86400,
+                                    "Confirmation")
+    if limited is not None:
+        return limited
     try:
         aws_client("cognito-idp").confirm_sign_up(ClientId=cognito[1], Username=username.strip(),
                                                    ConfirmationCode=code)
@@ -256,6 +292,9 @@ def login():
         return jsonify({"message": "Username or password is invalid."}), 400
     cognito = cognito_settings()
     if cognito is not None:
+        limited = _auth_budget_response("login", username.lower(), 10, 500, 60, 86400, "Sign-in")
+        if limited is not None:
+            return limited
         try:
             result = aws_client("cognito-idp").initiate_auth(
                 ClientId=cognito[1], AuthFlow="USER_PASSWORD_AUTH",
@@ -286,6 +325,9 @@ def enqueue_job():
     queue_url = os.environ.get("QUEUE_URL")
     if not queue_url:
         return jsonify({"message": "Background jobs are not configured."}), 503
+    limited = _auth_budget_response("jobs", g.user_subject, 20, 500, 60, 86400, "Background job")
+    if limited is not None:
+        return limited
     body = request.get_json(silent=True) or {}
     message = body.get("message")
     if not isinstance(message, str) or not message or len(message) > 1000:

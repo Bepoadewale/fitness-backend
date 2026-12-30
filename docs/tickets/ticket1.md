@@ -23,7 +23,7 @@ remains available as a separate workload contract.
 - [x] Support the DynamoDB blueprint (`serverless-api-data-async-v1`) as well as Aurora, selected by `DYNAMODB_TABLE_NAME`. Seven DynamoDB contract tests cover health, record idempotency and delete, single processing, key reuse, active and expired leases, post-commit recovery and tampered messages. The DynamoDB path is the first hosted target: it needs no VPC, Aurora or Secrets Manager access, and tears down without snapshots.
 - [x] Add CI coverage for container-relevant changes: install test dependencies, run the adapter and container contracts, build the image, and smoke-check `/healthz`.
 - [x] Use Cognito access tokens for protected container routes and enforce Polly limits in Valkey (five per user per minute and 100 total per UTC day); fail closed without identity or cache.
-- [ ] Add abuse controls for public sign-up and confirmation before a broad public launch.
+- [x] Add Valkey-backed limits for sign-up, confirmation, sign-in, visits, queue requests, and Polly use; fail closed if the cache is unavailable.
 - [ ] Merge DavDeploy's allowlisted Polly runtime capability before claiming `/encourage` works in a hosted container.
 - [ ] Build the pinned container artifact, review its saved plan and price, then run the approved hosted workload and verify health and teardown.
 - [ ] Pin the exact source commit in a DavDeploy artifact-build run and verify its immutable artifact receipt before planning.

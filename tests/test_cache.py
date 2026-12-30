@@ -41,6 +41,7 @@ def _with_cache(monkeypatch, store=None):
 def _authenticated(monkeypatch):
     monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
     monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+    monkeypatch.setattr(container_app, "_auth_budget_response", lambda *_args: None)
 
 
 def test_without_a_cache_the_endpoints_say_so(monkeypatch):

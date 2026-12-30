@@ -11,6 +11,7 @@ import worker  # noqa: E402
 def _authenticated(monkeypatch):
     monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "client"))
     monkeypatch.setattr(container_app, "authenticated_subject", lambda _token: "user-1")
+    monkeypatch.setattr(container_app, "_auth_budget_response", lambda *_args: None)
 
 
 class FakeSqs:

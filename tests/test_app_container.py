@@ -144,3 +144,30 @@ def test_settings_read_the_password_from_the_injected_secret(monkeypatch):
     monkeypatch.setenv("DATABASE_PORT", "5432")
     settings = container_app.database_settings()
     assert settings["user"] == "davdeploy" and settings["password"] == "x" and settings["sslmode"] == "require"
+
+
+def test_container_signin_uses_the_injected_cognito_pool(client, monkeypatch):
+    calls = []
+
+    class FakeCognito:
+        def sign_up(self, **kwargs):
+            calls.append(("sign_up", kwargs))
+
+        def confirm_sign_up(self, **kwargs):
+            calls.append(("confirm_sign_up", kwargs))
+
+        def initiate_auth(self, **kwargs):
+            calls.append(("initiate_auth", kwargs))
+            return {"AuthenticationResult": {"AccessToken": "access-token", "ExpiresIn": 3600}}
+
+    monkeypatch.setattr(container_app, "cognito_settings", lambda: ("issuer", "app-client"))
+    monkeypatch.setattr(container_app, "_auth_budget_response", lambda *_args: None)
+    monkeypatch.setattr(container_app, "aws_client", lambda service: FakeCognito() if service == "cognito-idp" else None)
+
+    signed_up = client.post("/signup", json={"username": "user@example.com", "password": "StrongPass1"})
+    confirmed = client.post("/confirm-signup", json={"username": "user@example.com", "code": "123456"})
+    signed_in = client.post("/login", json={"username": "user@example.com", "password": "StrongPass1"})
+
+    assert signed_up.status_code == 202 and confirmed.status_code == 200
+    assert signed_in.status_code == 200 and signed_in.get_json()["access_token"] == "access-token"
+    assert [operation for operation, _kwargs in calls] == ["sign_up", "confirm_sign_up", "initiate_auth"]
