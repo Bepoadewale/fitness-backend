@@ -1,0 +1,53 @@
+name: Nova workload adapter
+
+on:
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - "Dockerfile"
+      - "app.py"
+      - "container_app.py"
+      - "index.py"
+      - "requirements-container.txt"
+      - "requirements-test.txt"
+      - "services/**"
+      - "tests/**"
+      - "docs/**"
+      - "worker.py"
+      - ".github/workflows/nova-adapter.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install contract test dependencies
+        run: python -m pip install --requirement requirements-test.txt
+      - name: Check Lambda entrypoint syntax
+        run: >-
+          python -m py_compile app.py container_app.py index.py worker.py services/aws_client.py
+          services/cognito_auth.py services/container_voice_service.py services/voice_service.py
+      - name: Run adapter and container contract tests
+        run: python -m pytest -q
+      - name: Build the container image
+        run: docker build --tag fitness-backend-nova:${GITHUB_SHA} .
+      - name: Smoke-test the container health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id="$(docker run --detach --publish 127.0.0.1:18000:8000 "fitness-backend-nova:${GITHUB_SHA}")"
+          trap 'docker rm --force "$container_id" >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:18000/healthz; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container_id"
+          exit 1

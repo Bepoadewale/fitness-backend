@@ -1,5 +1,5 @@
 *.pyc
+.DS_Store__pycache__/
 __pycache__/
-venv/
 instance/
-.DS_Store
+venv/
