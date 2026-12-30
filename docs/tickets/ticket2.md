@@ -8,7 +8,7 @@ asynchronous jobs with durable idempotency and recovery.
 
 ## Current state
 
-- `main` is `06fffb3e6720d87a1ea23ba9fd5d42354be982e3`.
+- `main` was `06fffb3e6720d87a1ea23ba9fd5d42354be982e3` when this RC began.
 - PR #1 added the separate Lambda adapter with private S3, records, queue
   processing, durable leases and recovery. PR #1 also added a container app
   with Cognito sign-in, Valkey rate limits, a queue route and a worker, but
@@ -20,19 +20,19 @@ asynchronous jobs with durable idempotency and recovery.
 
 ## Work and acceptance
 
-- [ ] Add a bounded authenticated private-upload API using the existing AWS
+- [x] Add a bounded authenticated private-upload API using the existing AWS
   task role, immutable user-scoped keys, idempotency, and no public URLs.
-- [ ] Add durable job identity, idempotent enqueue, database-backed result
+- [x] Add durable job identity, idempotent enqueue, database-backed result
   records, single-claim processing, lease expiry/recovery, and duplicate
   delivery handling.
-- [ ] Add a controlled one-time failure mechanism restricted to test
+- [x] Add a controlled one-time failure mechanism restricted to test
   acceptance, not a general user-controlled failure trigger.
-- [ ] Keep object size and request rate bounded; fail closed when the required
+- [x] Keep object size and request rate bounded; fail closed when the required
   database/cache/storage configuration is missing.
-- [ ] Add contract coverage and required hosted GitHub CI for these behaviours,
+- [x] Add contract coverage for these behaviours; required hosted GitHub CI,
   container image build and health smoke check. Do not run the local test suite
   for the active Nova goal.
-- [ ] Keep the existing Elastic Beanstalk app and Lambda adapter behavior
+- [x] Keep the existing Elastic Beanstalk app and Lambda adapter behavior
   unchanged.
 - [ ] After the DavDeploy container composition is released, pin this source
   commit, run one hosted workload, and record exact plan, price, apply,
@@ -41,8 +41,9 @@ asynchronous jobs with durable idempotency and recovery.
 
 ## Validation and evidence
 
-- Draft bootstrap only; no tests or hosted workload run yet.
-- Required final-head evidence will be the GitHub Actions run for
+- Draft PR implementation is in progress. Local test suites are intentionally
+  not run for the active Nova goal. Required final-head evidence will be the
+  GitHub Actions run for
   `.github/workflows/nova-adapter.yml`.
 - No AWS credential, account secret or user data may be committed.
 

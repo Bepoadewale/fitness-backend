@@ -1,6 +1,7 @@
 import json
 import hashlib
 import os
+import uuid
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -8,6 +9,7 @@ from flask import Flask, Response, g, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
 from services.aws_client import client as aws_client
 from services.cognito_auth import authenticated_subject, settings as cognito_settings
+from services import container_workload_store
 from services.container_voice_service import synthesize_speech
 
 app = Flask(__name__)
@@ -32,6 +34,13 @@ def database_settings():
         "sslmode": "require",
         "connect_timeout": 5,
     }
+
+
+def _durable_database_configured():
+    try:
+        return database_settings() is not None
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return False
 
 
 def cache():
@@ -321,19 +330,109 @@ def login():
 @app.route('/jobs', methods=['POST'])
 @_current_user
 def enqueue_job():
-    """Queue background work for the worker DavDeploy's worker blueprint runs beside this app."""
+    """Persist an idempotent job before sending its small reference to SQS."""
     queue_url = os.environ.get("QUEUE_URL")
-    if not queue_url:
-        return jsonify({"message": "Background jobs are not configured."}), 503
+    if not queue_url or not _durable_database_configured():
+        return jsonify({"message": "Durable background jobs are not configured."}), 503
     limited = _auth_budget_response("jobs", g.user_subject, 20, 500, 60, 86400, "Background job")
     if limited is not None:
         return limited
+    idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+    if not 1 <= len(idempotency_key) <= 128 or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key):
+        return jsonify({"message": "Send a printable Idempotency-Key of up to 128 characters."}), 400
     body = request.get_json(silent=True) or {}
     message = body.get("message")
     if not isinstance(message, str) or not message or len(message) > 1000:
         return jsonify({"message": "Send a JSON body with a message of up to 1000 characters."}), 400
-    sent = aws_client("sqs").send_message(QueueUrl=queue_url, MessageBody=json.dumps({"message": message}))
-    return jsonify({"job_id": sent["MessageId"]}), 202
+    fail_once = body.get("simulate_worker_exit_once", False)
+    if type(fail_once) is not bool:
+        return jsonify({"message": "simulate_worker_exit_once must be a boolean."}), 400
+    if fail_once and os.environ.get("DAVDEPLOY_WORKLOAD_TEST_FAILURES_ENABLED") != "true":
+        return jsonify({"message": "Controlled worker failure is disabled."}), 400
+    try:
+        job_id, status, created = container_workload_store.enqueue_job(
+            g.user_subject, idempotency_key, message, fail_once=fail_once,
+        )
+    except container_workload_store.IdempotencyConflict as error:
+        return jsonify({"message": str(error)}), 409
+    except Exception:
+        return jsonify({"message": "The job could not be stored or queued."}), 503
+    return jsonify({"job_id": job_id, "status": status}), 202 if created else 200
+
+
+@app.route('/jobs/<job_id>', methods=['GET'])
+@_current_user
+def get_job(job_id):
+    """Read only the authenticated user's durable job result."""
+    try:
+        job_id = str(uuid.UUID(job_id))
+    except (ValueError, TypeError, AttributeError):
+        return jsonify({"message": "Job not found."}), 404
+    try:
+        job = container_workload_store.get_job(g.user_subject, job_id)
+    except Exception:
+        return jsonify({"message": "Job status is temporarily unavailable."}), 503
+    return (jsonify(job), 200) if job is not None else (jsonify({"message": "Job not found."}), 404)
+
+
+@app.route('/uploads', methods=['POST'])
+@_current_user
+def create_upload():
+    """Store a small authenticated object in the plan's private bucket."""
+    if not _durable_database_configured() or not os.environ.get("UPLOADS_BUCKET_NAME"):
+        return jsonify({"message": "Private uploads are not configured."}), 503
+    idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+    if not 1 <= len(idempotency_key) <= 128 or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key):
+        return jsonify({"message": "Send a printable Idempotency-Key of up to 128 characters."}), 400
+    limited = _auth_budget_response("uploads", g.user_subject, 5, 100, 60, 86400, "Upload")
+    if limited is not None:
+        return limited
+    payload = request.get_data(cache=False)
+    if not payload:
+        return jsonify({"message": "Upload content cannot be empty."}), 400
+    content_type = request.mimetype or "application/octet-stream"
+    try:
+        upload_id, created = container_workload_store.put_upload(
+            g.user_subject, idempotency_key, payload, content_type,
+        )
+    except container_workload_store.IdempotencyConflict as error:
+        return jsonify({"message": str(error)}), 409
+    except Exception:
+        return jsonify({"message": "The private upload could not be stored."}), 503
+    return jsonify({"upload_id": upload_id}), 201 if created else 200
+
+
+@app.route('/uploads/<upload_id>', methods=['GET'])
+@_current_user
+def get_upload(upload_id):
+    """Read a private object only through its owning authenticated identity."""
+    try:
+        upload_id = str(uuid.UUID(upload_id))
+        result = container_workload_store.get_upload(g.user_subject, upload_id)
+    except (ValueError, TypeError, AttributeError):
+        result = None
+    except Exception:
+        return jsonify({"message": "The private upload is temporarily unavailable."}), 503
+    if result is None:
+        return jsonify({"message": "Upload not found."}), 404
+    payload, content_type = result
+    return Response(payload, mimetype=content_type, headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.route('/uploads/<upload_id>', methods=['DELETE'])
+@_current_user
+def delete_upload(upload_id):
+    """Delete only an object owned by the authenticated identity."""
+    try:
+        upload_id = str(uuid.UUID(upload_id))
+        deleted = container_workload_store.delete_upload(g.user_subject, upload_id)
+    except (ValueError, TypeError, AttributeError):
+        deleted = False
+    except Exception:
+        return jsonify({"message": "The private upload could not be deleted."}), 503
+    return (jsonify({"deleted": True}), 200) if deleted else (jsonify({"message": "Upload not found."}), 404)
 
 @app.route('/encourage', methods=['POST'])
 @_current_user

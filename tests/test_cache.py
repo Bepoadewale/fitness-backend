@@ -81,9 +81,22 @@ def test_the_worker_counts_processed_jobs_in_the_cache(monkeypatch):
     _authenticated(monkeypatch)
     store = _with_cache(monkeypatch)
 
+    class JobStore:
+        def claim_job(self, job_id):
+            return {"job_id": job_id, "lease_token": "lease", "attempts": 1,
+                    "payload": {"message": "hi"}, "fail_once": False}
+
+        def complete_job(self, *_args):
+            return True
+
+        def job_status(self, _job_id):
+            return None
+
+    monkeypatch.setattr(worker, "container_workload_store", JobStore())
+
     class Sqs:
         def receive_message(self, **_kwargs):
-            return {"Messages": [{"Body": '{"message": "hi"}', "ReceiptHandle": "r1"}]}
+            return {"Messages": [{"Body": '{"job_id": "job-1"}', "ReceiptHandle": "r1"}]}
 
         def delete_message(self, **_kwargs):
             pass
