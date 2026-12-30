@@ -34,6 +34,6 @@ remains available as a separate workload contract.
 - Workload contract: `docs/nova-workload.md`.
 - Initial GitHub adapter run: [51348000240](https://github.com/Bepoadewale/fitness-backend/actions/runs/51348000240), commit `4e65bed0`; four tests passed.
 - Latest historical Lambda adapter run: [51349022335](https://github.com/Bepoadewale/fitness-backend/actions/runs/51349022335), commit `08e3b222`; syntax check and all five tests passed, including SQS message-size enforcement, object/record idempotency, lease recovery, and post-commit duplicate reconciliation.
-- Container CI passed at commit `d5b4100`: 34 adapter/container tests, container image build, and `/healthz` smoke check in [run 52717972347](https://github.com/Bepoadewale/fitness-backend/actions/runs/52717972347). This validates packaging and the test contracts, not live AWS auth or Polly calls.
+- Container CI passed at commit `4e176c7`: 35 adapter/container tests, container image build, and `/healthz` smoke check in [run 52719704046](https://github.com/Bepoadewale/fitness-backend/actions/runs/52719704046). This validates packaging and the test contracts, not live AWS auth or Polly calls.
 - No hosted container artifact build, AWS mutation, approved customer plan, apply, or lifecycle operation has occurred.
 - Actual RPO/RTO, runtime behavior, and customer lifecycle remain unverified until hosted evidence exists.
