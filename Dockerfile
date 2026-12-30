@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements-container.txt .
 RUN pip install --no-cache-dir -r requirements-container.txt
-COPY app.py worker.py ./
+COPY app.py container_app.py worker.py ./
 COPY services ./services
 RUN useradd --uid 10001 --no-create-home app
 USER 10001
@@ -15,4 +15,4 @@ LABEL tech.davdeploy.health-path="/healthz"
 # DavDeploy's worker blueprint runs this command beside the web service when
 # the app needs background jobs.
 LABEL tech.davdeploy.worker-command='["python","worker.py"]'
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--access-logfile", "-", "container_app:app"]

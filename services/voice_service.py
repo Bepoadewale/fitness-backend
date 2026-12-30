@@ -1,14 +1,14 @@
-from services.aws_client import client
+import boto3
 
+polly_client = boto3.client('polly')
 
 def synthesize_speech(text):
-    response = client('polly').synthesize_speech(
+    response = polly_client.synthesize_speech(
         Text=text,
         OutputFormat='mp3',
         VoiceId='Joanna'
     )
-    stream = response['AudioStream']
-    try:
-        return stream.read()
-    finally:
-        stream.close()
+
+    with open('encouragement.mp3', 'wb') as audio_file:
+        audio_file.write(response['AudioStream'].read())
+    print(f"Voice message saved as encouragement.mp3")

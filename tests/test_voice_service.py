@@ -6,7 +6,7 @@ import io
 import sys
 import types
 
-from services.voice_service import synthesize_speech
+from services.container_voice_service import synthesize_speech
 
 
 def test_speech_is_returned_as_bytes_and_uses_the_deployment_region(monkeypatch):

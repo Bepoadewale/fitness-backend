@@ -6,7 +6,7 @@ import types
 import pytest
 
 sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda *a, **k: None))
-import app as container_app  # noqa: E402
+import container_app  # noqa: E402
 
 
 class FakeConnection:

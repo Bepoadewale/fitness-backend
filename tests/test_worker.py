@@ -4,7 +4,7 @@ import sys
 import types
 
 sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda *a, **k: None))
-import app as container_app  # noqa: E402
+import container_app  # noqa: E402
 import worker  # noqa: E402
 
 

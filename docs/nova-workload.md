@@ -43,8 +43,9 @@ separate hosted observations.
 
 ## Selected container candidate
 
-PR #1 also adds a separate container entry point for the existing Flask app.
-DavDeploy builds it from the pinned commit and runs the image by digest through
+PR #1 also adds a separate `container_app.py` entry point, leaving the
+Elastic Beanstalk `app.py` and Polly file-writing service unchanged. DavDeploy
+builds the container app from the pinned commit and runs the image by digest through
 the supported ECS container blueprint. It listens on port 8000; `/healthz` is
 a process-only liveness check, while `/readyz` checks PostgreSQL and Valkey on
 demand. Keeping the liveness check independent of those services lets an idle
