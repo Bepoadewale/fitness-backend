@@ -39,18 +39,37 @@ def test_jobs_need_a_queue(monkeypatch):
 
 def test_a_job_is_queued(monkeypatch):
     _authenticated(monkeypatch)
-    sqs = FakeSqs()
+    monkeypatch.setenv("DATABASE_HOST", "db.internal")
+    monkeypatch.setenv("DATABASE_SECRET", '{"username":"app","password":"test"}')
     monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/1/jobs")
-    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs))
+    calls = []
+    monkeypatch.setattr(container_app.container_workload_store, "enqueue_job",
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or ("job-1", "queued", True))
     client = container_app.app.test_client()
-    assert client.post("/jobs", json={"message": "hi"}).get_json() == {"job_id": "job-1"}
-    assert sqs.sent == [("https://sqs.us-east-1.amazonaws.com/1/jobs", {"message": "hi"})]
+    headers = {"Idempotency-Key": "run-1"}
+    response = client.post("/jobs", json={"message": "hi"}, headers=headers)
+    assert response.status_code == 202
+    assert response.get_json() == {"job_id": "job-1", "status": "queued"}
+    assert calls == [(('user-1', 'run-1', 'hi'), {'fail_once': False})]
     assert client.post("/jobs", json={"message": ""}).status_code == 400
 
 
-def test_the_worker_deletes_handled_jobs_and_keeps_failed_ones():
+def test_the_worker_deletes_completed_jobs_and_keeps_failed_ones(monkeypatch):
+    class FakeStore:
+        def claim_job(self, job_id):
+            if job_id == "job-good":
+                return {"job_id": job_id, "lease_token": "token", "attempts": 1,
+                        "payload": {"message": "ok"}, "fail_once": False}
+            raise RuntimeError("database unavailable")
+
+        def complete_job(self, *_args):
+            return True
+
+    store = FakeStore()
+    monkeypatch.setattr(worker, "container_workload_store", store)
     sqs = FakeSqs([
-        {"Body": json.dumps({"message": "ok"}), "ReceiptHandle": "a"},
+        {"Body": json.dumps({"job_id": "job-good"}), "ReceiptHandle": "a"},
+        {"Body": json.dumps({"job_id": "job-bad"}), "ReceiptHandle": "c"},
         {"Body": "not json", "ReceiptHandle": "b"},
     ])
     assert worker.poll_once(sqs, "queue") == 1

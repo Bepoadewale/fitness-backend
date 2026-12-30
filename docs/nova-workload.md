@@ -51,18 +51,26 @@ a process-only liveness check, while `/readyz` checks PostgreSQL and Valkey on
 demand. Keeping the liveness check independent of those services lets an idle
 Aurora Serverless database pause.
 
-The image supports DavDeploy's injected PostgreSQL settings, optional Valkey
-settings, and the queue URL plus worker command when the worker option is
-selected. `/encourage` returns bounded Polly audio as an HTTP response instead
-of writing a file into the container. The exact Polly task-role permission is
-being added in DavDeploy PR #964; this route is not usable in a hosted workload
-until that permission is merged and included in the reviewed plan. It also
-requires the identity and Valkey add-ons: Cognito issues access tokens for
-`/signup`, `/confirm-signup`, and `/login`, protected routes verify the token,
-and the cache bounds sign-up to 3 per email and 20 total per day, confirmation
-to 5 per email per hour and 50 total per day, and sign-in to 10 per email per
-minute and 500 total per day. Protected app routes also have per-user/app caps;
-Polly is limited to 5 per user per minute and 100 calls across the app per UTC
-day. These routes fail closed if the cache is unavailable or a limit is reached.
-The hosted CI build and smoke check confirm packaging and liveness only; they do
-not prove Cognito or Polly access, AWS deployment, or teardown.
+The app supports DavDeploy's injected PostgreSQL, optional Valkey, private S3
+bucket, and SQS settings. Cognito access tokens protect the upload, job, visit,
+and Polly routes. Uploads are capped by Flask at 16 KiB, use per-user hashed
+object keys and idempotency keys, and are never exposed through public URLs.
+An owner can read or delete only their own upload. A durable PostgreSQL row is
+written before each S3 write; retrying the same key and bytes completes a
+pending write, while reusing the key with different bytes returns a conflict.
+
+Jobs are stored in PostgreSQL before an SQS reference is sent. The worker
+claims each job with a conditional database lease, writes its result once, and
+acknowledges duplicate deliveries only after durable completion. Expired leases
+can be reclaimed. The optional `simulate_worker_exit_once` request field is
+rejected unless `DAVDEPLOY_WORKLOAD_TEST_FAILURES_ENABLED=true`; it is solely a
+hosted recovery-test hook and must be disabled after that test. The job API
+returns the authenticated owner's durable status and result. PostgreSQL, SQS,
+S3, Cognito and Valkey are all required for the complete acceptance workload.
+
+The cache bounds sign-up to 3 per email and 20 total per day, confirmation to 5
+per email per hour and 50 total per day, and sign-in to 10 per email per minute
+and 500 total per day. Polly is limited to 5 per user per minute and 100 calls
+across the app per UTC day. The hosted CI build and smoke check confirm
+packaging and process liveness only; they do not prove AWS deployment,
+authenticated customer operations, failure recovery, or teardown.
