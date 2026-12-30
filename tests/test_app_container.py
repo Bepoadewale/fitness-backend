@@ -58,7 +58,8 @@ def _database(monkeypatch, store, fail=False):
 def test_with_a_database_users_are_stored_in_postgres(client, monkeypatch):
     store = {}
     _database(monkeypatch, store)
-    assert client.get("/healthz").json == {"status": "ok", "version": "2", "database": "ok"}
+    assert client.get("/healthz").json == {"status": "ok", "version": "2"}
+    assert client.get("/readyz").json == {"status": "ok", "version": "2", "database": "ok"}
     assert client.post("/signup", json={"username": "a", "password": "p"}).status_code == 201
     assert client.post("/signup", json={"username": "a", "password": "p"}).status_code == 400
     assert client.post("/login", json={"username": "a", "password": "p"}).status_code == 200
