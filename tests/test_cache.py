@@ -52,14 +52,21 @@ def test_visits_are_counted_in_the_cache_over_tls(monkeypatch):
     assert client.post("/visits").get_json() == {"visits": 1}
     assert client.post("/visits").get_json() == {"visits": 2}
     assert store.kwargs["ssl"] is True and store.kwargs["port"] == 6379
-    assert client.get("/healthz").get_json() == {"status": "ok", "version": "2", "cache": "ok"}
+    assert client.get("/readyz").get_json() == {"status": "ok", "version": "2", "cache": "ok"}
 
 
 def test_health_fails_when_the_cache_is_unreachable(monkeypatch):
     store = _with_cache(monkeypatch)
     store.healthy = False
-    response = container_app.app.test_client().get("/healthz")
+    response = container_app.app.test_client().get("/readyz")
     assert response.status_code == 503 and response.get_json()["cache"] == "unreachable"
+
+
+def test_liveness_does_not_ping_the_cache(monkeypatch):
+    store = _with_cache(monkeypatch)
+    store.healthy = False
+    response = container_app.app.test_client().get("/healthz")
+    assert response.status_code == 200
 
 
 def test_the_worker_counts_processed_jobs_in_the_cache(monkeypatch):

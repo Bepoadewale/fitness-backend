@@ -9,7 +9,7 @@ import logging
 import os
 import signal
 
-import boto3
+from services.aws_client import client as aws_client
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("worker")
@@ -56,7 +56,7 @@ def poll_once(sqs, queue_url, counter=None):
 def main():
     signal.signal(signal.SIGTERM, stop)
     queue_url = os.environ["QUEUE_URL"]
-    sqs = boto3.client("sqs")
+    sqs = aws_client("sqs")
     counter = cache()
     log.info("worker started%s", " with a cache" if counter is not None else "")
     while running:

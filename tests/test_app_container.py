@@ -67,7 +67,40 @@ def test_with_a_database_users_are_stored_in_postgres(client, monkeypatch):
 
 def test_health_fails_when_the_database_is_unreachable(client, monkeypatch):
     _database(monkeypatch, {}, fail=True)
-    assert client.get("/healthz").status_code == 503
+    assert client.get("/readyz").status_code == 503
+
+
+def test_liveness_does_not_open_a_database_connection(client, monkeypatch):
+    def fail_if_called():
+        raise AssertionError("liveness must not wake the database")
+
+    monkeypatch.setenv("DATABASE_HOST", "db.internal")
+    monkeypatch.setattr(container_app, "connect", fail_if_called)
+    assert client.get("/healthz").status_code == 200
+
+
+def test_encouragement_returns_audio_without_writing_to_the_container(monkeypatch):
+    monkeypatch.setattr(container_app, "synthesize_speech", lambda _text: b"mp3-bytes")
+    response = container_app.app.test_client().post("/encourage", json={"message": "Keep going!"})
+    assert response.status_code == 200
+    assert response.mimetype == "audio/mpeg"
+    assert response.data == b"mp3-bytes"
+    assert "filename=\"encouragement.mp3\"" in response.headers["Content-Disposition"]
+
+
+def test_encouragement_rejects_bad_requests_without_calling_polly(client, monkeypatch):
+    called = False
+
+    def unexpected(_text):
+        nonlocal called
+        called = True
+        return b""
+
+    monkeypatch.setattr(container_app, "synthesize_speech", unexpected)
+    assert client.get("/encourage").status_code == 405
+    assert client.post("/encourage", json={"message": " "}).status_code == 400
+    assert client.post("/encourage", json={"message": "x" * 201}).status_code == 400
+    assert not called
 
 
 def test_settings_read_the_password_from_the_injected_secret(monkeypatch):

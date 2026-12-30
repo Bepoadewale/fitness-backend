@@ -1,11 +1,13 @@
 import json
 import os
 
-from flask import Flask, request, jsonify
+from flask import Flask, Response, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
+from services.aws_client import client as aws_client
 from services.voice_service import synthesize_speech
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 # Without a database (the plain container blueprint) users live in memory.
 users = {}
@@ -88,6 +90,14 @@ APP_VERSION = "2"
 
 @app.route('/healthz', methods=['GET'])
 def healthz():
+    # Keep liveness probes independent of Aurora and Valkey. A dependency query
+    # every health-check interval can keep a serverless database from pausing.
+    return jsonify({"status": "ok", "version": APP_VERSION}), 200
+
+
+@app.route('/readyz', methods=['GET'])
+def readyz():
+    """Check dependencies on demand; this endpoint may wake a paused database."""
     body = {"status": "ok", "version": APP_VERSION}
     if database_settings() is not None:
         try:
@@ -125,16 +135,32 @@ def jobs_processed():
 
 @app.route('/signup', methods=['POST'])
 def signup():
-    username = request.json['username']
-    password = request.json['password']
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"message": "Send a JSON object with username and password."}), 400
+    username = body.get('username')
+    password = body.get('password')
+    if not isinstance(username, str) or not 1 <= len(username.strip()) <= 64:
+        return jsonify({"message": "Username must be 1 to 64 characters."}), 400
+    if not isinstance(password, str) or not 1 <= len(password) <= 128:
+        return jsonify({"message": "Password must be 1 to 128 characters."}), 400
+    username = username.strip()
     if not add_user(username, generate_password_hash(password)):
         return jsonify({"message": "User already exists!"}), 400
     return jsonify({"message": "User created successfully!"}), 201
 
 @app.route('/login', methods=['POST'])
 def login():
-    username = request.json['username']
-    password = request.json['password']
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"message": "Send a JSON object with username and password."}), 400
+    username = body.get('username')
+    password = body.get('password')
+    if not isinstance(username, str) or not isinstance(password, str):
+        return jsonify({"message": "Username and password are required."}), 400
+    username = username.strip()
+    if not 1 <= len(username) <= 64 or not 1 <= len(password) <= 128:
+        return jsonify({"message": "Username or password is invalid."}), 400
     stored = find_user(username)
     if stored is None or not check_password_hash(stored, password):
         return jsonify({"message": "Invalid credentials!"}), 401
@@ -150,17 +176,24 @@ def enqueue_job():
     message = body.get("message")
     if not isinstance(message, str) or not message or len(message) > 1000:
         return jsonify({"message": "Send a JSON body with a message of up to 1000 characters."}), 400
-    import boto3
-
-    sent = boto3.client("sqs").send_message(QueueUrl=queue_url, MessageBody=json.dumps({"message": message}))
+    sent = aws_client("sqs").send_message(QueueUrl=queue_url, MessageBody=json.dumps({"message": message}))
     return jsonify({"job_id": sent["MessageId"]}), 202
 
-@app.route('/encourage', methods=['GET'])
+@app.route('/encourage', methods=['POST'])
 def encourage():
-    # Get encouragement message from Polly
-    message = "Great job! Keep it up!"
-    synthesize_speech(message)
-    return jsonify({"message": "Encouragement sent to user!"}), 200
+    """Return Polly audio to the caller without writing into the container image."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"message": "Send a JSON object with an optional message."}), 400
+    message = body.get("message", "Great job! Keep it up!")
+    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 200:
+        return jsonify({"message": "Message must be 1 to 200 characters."}), 400
+    audio = synthesize_speech(message.strip())
+    return Response(
+        audio,
+        mimetype="audio/mpeg",
+        headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="encouragement.mp3"'},
+    )
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=False)
