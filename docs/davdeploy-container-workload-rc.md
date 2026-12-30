@@ -20,6 +20,10 @@ completion and recovery behavior.
 - The hosted `contract` job passed at
   [run 52790443650](https://github.com/Bepoadewale/fitness-backend/actions/runs/52790443650),
   including the contract tests, container image build and `/healthz` smoke check.
+- Follow-up PR #3 adds the worker's `DATABASE_SECRET_ARN` resolution. DavDeploy
+  injects the ARN through SSM because its worker task definition is JSON text;
+  the worker must use its task role to retrieve the current secret value.
+- PR #3 tests and hosted CI are pending.
 - The separate Lambda adapter is not the selected workload path.
 - No hosted AWS workload has run.
 
@@ -33,6 +37,7 @@ No AWS keys or public object access belong in the app.
 
 ## Validation boundary
 
-The app implementation and hosted CI gate are complete in PR #2. This does
-not establish a hosted AWS workload, customer plan, apply, authenticated
-operations, recovery, or teardown. Do not run local test suites for this goal.
+PR #2 is merged. PR #3 is required before the selected container workload is
+ready to consume the database binding. No hosted AWS workload, customer plan,
+apply, authenticated operations, recovery, or teardown is established. Do not
+run local test suites for this goal.
